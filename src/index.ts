@@ -224,7 +224,7 @@ function createMcpServer(): McpServer {
   // ---- get_attachment ----
   server.tool(
     "get_attachment",
-    "Download a single attachment from an email. Returns the file as base64-encoded content along with its filename and MIME type. Get the attachment_id from get_email or list_attachments first.",
+    "Download a single attachment from an email. By default (as_file=true) the file is returned as a binary resource, which the client saves as a real file (byte-exact, no base64 text in the conversation). With as_file=false it returns base64-encoded text with the filename and MIME type. Get the attachment_id from get_email or list_attachments first.",
     {
       account: z
         .string()
@@ -235,10 +235,38 @@ function createMcpServer(): McpServer {
         .describe(
           "The attachment ID (from get_email's attachments array or list_attachments)"
         ),
+      as_file: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "true (default): return the attachment as a binary resource that the client saves as a file. false: return base64 text (legacy behaviour, only for small files)"
+        ),
     },
-    async ({ account, message_id, attachment_id }) => {
+    async ({ account, message_id, attachment_id, as_file }) => {
       const gmail = await getGmailServiceForAccount(account);
       const file = await gmail.getAttachment(message_id, attachment_id);
+
+      if (as_file) {
+        const safeName = file.filename.replace(/[^\w.\-]+/g, "_");
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Attachment ${file.filename} (${file.mimeType}, ${file.size} B) from message ${message_id}.`,
+            },
+            {
+              type: "resource" as const,
+              resource: {
+                uri: `gmail://attachment/${encodeURIComponent(message_id)}/${encodeURIComponent(safeName)}`,
+                mimeType: file.mimeType,
+                blob: file.data,
+              },
+            },
+          ],
+        };
+      }
+
       return {
         content: [
           {
